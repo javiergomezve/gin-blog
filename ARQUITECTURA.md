@@ -2,22 +2,22 @@
 
 ## Resumen
 
-API REST en Go para un blog con soporte de posts, comentarios, categorías, tags y usuarios. Usa la biblioteca estándar `net/http` (Go 1.22+ routing), el driver oficial de MongoDB (`mongo-driver/v2`) y `bcrypt` para hashing de contraseñas.
+API REST en Go para un blog con soporte de posts, comentarios, categorías, tags y usuarios. Usa la biblioteca estándar `net/http` (Go 1.22+ routing), el driver oficial de MongoDB (`mongo-driver/v2`) y `bcrypt` para hashing de contraseñas. Implementa el **patrón Repository** para desacoplar la lógica de negocio del acceso a datos.
 
 ## Estructura de directorios
 
 ```
 blog/
 ├── cmd/app/                        # Punto de entrada de la aplicación
-│   ├── main.go                     # Arranque del servidor (:3000)
-│   ├── handlers/                   # Handlers HTTP por recurso
-│   │   ├── post.go                 # List, GetBySlug, Create
-│   │   ├── user.go                 # List, Create
-│   │   ├── comment.go              # ListByPost, Create
-│   │   ├── category.go             # List, Create
-│   │   └── tag.go                  # List, Create
+│   ├── main.go                     # Arranque: crea repos, handlers y servidor
+│   ├── handlers/                   # Handlers HTTP (structs con repositorios inyectados)
+│   │   ├── post.go                 # PostHandler: List, GetBySlug, Create
+│   │   ├── user.go                 # UserHandler: List, Create
+│   │   ├── comment.go              # CommentHandler: ListByPost, Create
+│   │   ├── category.go             # CategoryHandler: List, Create
+│   │   └── tag.go                  # TagHandler: List, Create
 │   └── routes/
-│       └── routes.go               # Definición de rutas y cadena de middleware
+│       └── routes.go               # Definición de rutas, recibe handlers ya construidos
 ├── internal/                       # Código privado de la app
 │   ├── middleware/                  # Capa de middleware
 │   │   ├── values.go               # Inyecta TraceID en el contexto de cada request
@@ -28,25 +28,95 @@ blog/
 │   │   │   ├── app.go              # Inicialización del logger
 │   │   │   └── values.go           # Struct Values (TraceID, UserID) y clave de contexto
 │   │   └── db/
-│   │       └── mongo.go            # Conexión a MongoDB (Init, Close, Collection)
+│   │       └── mongo.go            # Conexión a MongoDB (Init, Close, Database)
 │   ├── post/                       # Dominio de posts
 │   │   ├── model.go                # Modelo Post (title, slug, content, status, tags...)
-│   │   └── post.go                 # List, GetBySlug, GetByID, Create, Publish, ListByAuthor
+│   │   └── repository.go           # Interface Repository (contrato)
 │   ├── user/                       # Dominio de usuarios
 │   │   ├── model.go                # Modelo User (name, email, password_hash, bio, avatar)
-│   │   └── user.go                 # List, GetByID, GetByEmail, Create (con bcrypt)
+│   │   └── repository.go           # Interface Repository (contrato)
 │   ├── comment/                    # Dominio de comentarios
 │   │   ├── model.go                # Modelo Comment (post_id, author_id, content)
-│   │   └── comment.go              # ListByPost, Create
+│   │   └── repository.go           # Interface Repository (contrato)
 │   ├── category/                   # Dominio de categorías
 │   │   ├── model.go                # Modelo Category (name, slug, description)
-│   │   └── category.go             # List, GetBySlug, Create
-│   └── tag/                        # Dominio de tags
-│       ├── model.go                # Modelo Tag (name, slug)
-│       └── tag.go                  # List, GetBySlug, Create
+│   │   └── repository.go           # Interface Repository (contrato)
+│   ├── tag/                        # Dominio de tags
+│   │   ├── model.go                # Modelo Tag (name, slug)
+│   │   └── repository.go           # Interface Repository (contrato)
+│   └── storage/                    # Implementaciones de repositorios
+│       └── mongo/                  # Implementación para MongoDB
+│           ├── post.go             # PostRepo: implementa post.Repository
+│           ├── user.go             # UserRepo: implementa user.Repository
+│           ├── comment.go          # CommentRepo: implementa comment.Repository
+│           ├── category.go         # CategoryRepo: implementa category.Repository
+│           └── tag.go              # TagRepo: implementa tag.Repository
 ├── go.mod                          # Definición del módulo Go
 └── go.sum                          # Checksums de dependencias
 ```
+
+## Patrón Repository
+
+### Qué es
+
+El patrón Repository agrega una capa de abstracción entre la lógica de negocio y el acceso a datos. Se define una **interfaz** (contrato) en el paquete de dominio y una **implementación concreta** en un paquete separado.
+
+### Cómo se aplica en este proyecto
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  Handler (cmd/app/handlers/)                            │
+│  Depende de la INTERFAZ del repositorio                 │
+│                                                         │
+│  type PostHandler struct {                              │
+│      Repo post.Repository  ← interfaz, no implementación│
+│  }                                                      │
+└─────────────────────┬───────────────────────────────────┘
+                      │ usa
+┌─────────────────────▼───────────────────────────────────┐
+│  Interfaz (internal/{dominio}/repository.go)            │
+│                                                         │
+│  type Repository interface {                            │
+│      List(ctx context.Context) ([]Post, error)          │
+│      GetBySlug(ctx context.Context, slug string) (...)  │
+│      Create(ctx context.Context, p *Post) error         │
+│  }                                                      │
+└─────────────────────▲───────────────────────────────────┘
+                      │ implementa
+┌─────────────────────┴───────────────────────────────────┐
+│  Implementación MongoDB (internal/storage/mongo/)       │
+│                                                         │
+│  type PostRepo struct {                                 │
+│      col *mongo.Collection                              │
+│  }                                                      │
+│                                                         │
+│  func (r *PostRepo) List(ctx ...) ([]post.Post, ...) {  │
+│      cur, err := r.col.Find(ctx, ...)                   │
+│  }                                                      │
+└─────────────────────────────────────────────────────────┘
+```
+
+### Cableado (Wiring) en main.go
+
+El `main.go` es el único lugar que conoce la implementación concreta. Crea los repositorios y los inyecta en los handlers:
+
+```go
+// Crear repositorios (implementación MongoDB)
+postRepo := storage.NewPostRepo(database)
+userRepo := storage.NewUserRepo(database)
+
+// Inyectar en handlers (dependen de la interfaz)
+h := routes.Handlers{
+    Post: &handlers.PostHandler{Repo: postRepo},
+    User: &handlers.UserHandler{Repo: userRepo},
+}
+```
+
+### Ventajas
+
+- **Testeable**: Se puede crear un mock del repositorio para tests sin necesitar MongoDB.
+- **Intercambiable**: Migrar de MongoDB a PostgreSQL solo requiere crear `internal/storage/postgres/` con nuevas implementaciones.
+- **Desacoplado**: Los handlers y la lógica de negocio dependen de interfaces, no del driver de base de datos.
 
 ## Modelos de datos
 
@@ -119,11 +189,11 @@ Post  N──────N  Tag (via campo []string)
 
 ## Responsabilidades por capa
 
-### `cmd/app/` — Capa de presentación
+### `cmd/app/` — Capa de presentación y cableado
 
-- **main.go**: Lee variables de entorno (`HOST`, `MONGO_URI`, `MONGO_DB`), inicializa logger y base de datos, arranca el servidor HTTP.
-- **handlers/*.go**: Reciben peticiones HTTP, decodifican el body JSON, delegan a la capa de negocio y serializan la respuesta. No contienen lógica de negocio.
-- **routes/routes.go**: Define los endpoints, asocia cada ruta con su handler y compone la cadena de middleware.
+- **main.go**: Punto de entrada. Inicializa la DB, crea los repositorios concretos (MongoDB), los inyecta en los handlers y arranca el servidor. Es el **único archivo que conoce la implementación concreta** de los repositorios.
+- **handlers/*.go**: Structs que reciben repositorios como dependencia. Decodifican el request, llaman al repositorio y serializan la respuesta. La lógica de negocio (ej: hashing de passwords) vive aquí, no en el repositorio.
+- **routes/routes.go**: Recibe un struct `Handlers` con todos los handlers ya construidos y registra las rutas.
 
 ### `internal/middleware/` — Concerns transversales
 
@@ -137,14 +207,18 @@ Cada middleware es una función `func(http.Handler) http.Handler` que envuelve a
 
 - **app/app.go**: Inicializa el logger de la aplicación con prefijo `[blog]`.
 - **app/values.go**: Define el struct `Values` (TraceID, UserID) y la clave de contexto `KeyValues`.
-- **db/mongo.go**: Gestiona la conexión a MongoDB. Lee `MONGO_URI` y `MONGO_DB` del entorno. Expone `Init()`, `Close()` y `Collection(name)`.
+- **db/mongo.go**: Gestiona la conexión a MongoDB. Lee `MONGO_URI` y `MONGO_DB` del entorno. Expone `Init()`, `Close()` y `Database()`.
 
 ### `internal/{post,user,comment,category,tag}/` — Dominios de negocio
 
 Cada dominio sigue el mismo patrón de dos archivos:
 
 - **model.go**: Define el struct del modelo con tags `bson` (MongoDB) y `json` (serialización HTTP).
-- **{dominio}.go**: Funciones de negocio que operan contra MongoDB. Reciben `context.Context` como primer parámetro. No importan paquetes HTTP.
+- **repository.go**: Define la interfaz `Repository` con las operaciones permitidas. No importa paquetes de MongoDB ni HTTP.
+
+### `internal/storage/mongo/` — Implementación de repositorios
+
+Cada archivo implementa la interfaz `Repository` de un dominio usando el driver oficial de MongoDB. Reciben un `*mongo.Database` en su constructor.
 
 ## Flujo de una petición
 
@@ -161,13 +235,13 @@ RequestLogger Middleware →  Registra método, path, IP, mide latencia
 ServeMux (Go 1.22+)      →  Rutea por método + path al handler correcto
     │
     ▼
-Handler (handlers/*.go)  →  Decodifica body, llama a lógica de negocio
+Handler (handlers/*.go)  →  Decodifica body, llama al repositorio via interfaz
     │
     ▼
-Dominio (internal/*)     →  Ejecuta operación contra MongoDB
+Repository (interfaz)    →  Contrato: qué operaciones existen
     │
     ▼
-db.Collection()          →  Obtiene referencia a la colección
+MongoRepo (storage/)     →  Implementación: ejecuta query contra MongoDB
     │
     ▼
 JSON Response            →  Serializa resultado y responde al cliente
@@ -177,24 +251,24 @@ JSON Response            →  Serializa resultado y responde al cliente
 
 ### Públicos (sin autenticación)
 
-| Método | Ruta                           | Handler              | Descripción                  |
-|--------|--------------------------------|----------------------|------------------------------|
-| GET    | `/v1/posts`                    | PostList             | Listar posts publicados      |
-| GET    | `/v1/posts/{slug}`             | PostGetBySlug        | Obtener post por slug        |
-| GET    | `/v1/posts/{slug}/comments`    | CommentListByPost    | Comentarios de un post       |
-| GET    | `/v1/categories`               | CategoryList         | Listar categorías            |
-| GET    | `/v1/tags`                     | TagList              | Listar tags                  |
+| Método | Ruta                           | Handler                | Descripción                  |
+|--------|--------------------------------|------------------------|------------------------------|
+| GET    | `/v1/posts`                    | PostHandler.List       | Listar posts publicados      |
+| GET    | `/v1/posts/{slug}`             | PostHandler.GetBySlug  | Obtener post por slug        |
+| GET    | `/v1/posts/{slug}/comments`    | CommentHandler.ListByPost | Comentarios de un post    |
+| GET    | `/v1/categories`               | CategoryHandler.List   | Listar categorías            |
+| GET    | `/v1/tags`                     | TagHandler.List        | Listar tags                  |
 
 ### Protegidos (requieren autenticación)
 
-| Método | Ruta                           | Handler              | Descripción                  |
-|--------|--------------------------------|----------------------|------------------------------|
-| POST   | `/v1/posts`                    | PostCreate           | Crear post (borrador)        |
-| POST   | `/v1/posts/{slug}/comments`    | CommentCreate        | Crear comentario en un post  |
-| POST   | `/v1/categories`               | CategoryCreate       | Crear categoría              |
-| POST   | `/v1/tags`                     | TagCreate            | Crear tag                    |
-| POST   | `/v1/users`                    | UserCreate           | Registrar usuario            |
-| GET    | `/v1/users`                    | UserList             | Listar usuarios              |
+| Método | Ruta                           | Handler                | Descripción                  |
+|--------|--------------------------------|------------------------|------------------------------|
+| POST   | `/v1/posts`                    | PostHandler.Create     | Crear post (borrador)        |
+| POST   | `/v1/posts/{slug}/comments`    | CommentHandler.Create  | Crear comentario en un post  |
+| POST   | `/v1/categories`               | CategoryHandler.Create | Crear categoría              |
+| POST   | `/v1/tags`                     | TagHandler.Create      | Crear tag                    |
+| POST   | `/v1/users`                    | UserHandler.Create     | Registrar usuario            |
+| GET    | `/v1/users`                    | UserHandler.List       | Listar usuarios              |
 
 ## Tecnologías
 
@@ -207,6 +281,25 @@ JSON Response            →  Serializa resultado y responde al cliente
 | MongoDB | Base de datos documental |
 
 ## Patrones de diseño utilizados
+
+### Repository
+
+Cada dominio define una interfaz `Repository` en su paquete. La implementación concreta (MongoDB) vive en `internal/storage/mongo/`. Los handlers dependen de la interfaz, no de la implementación. El cableado ocurre en `main.go`.
+
+### Dependency Injection via structs
+
+Los handlers son structs que reciben sus dependencias (repositorios) al ser construidos:
+
+```go
+type PostHandler struct {
+    Repo post.Repository  // interfaz, no implementación concreta
+}
+
+func (h *PostHandler) List(w http.ResponseWriter, r *http.Request) {
+    posts, err := h.Repo.List(r.Context())
+    // ...
+}
+```
 
 ### Context-based value passing
 
@@ -233,10 +326,6 @@ func RequestLogger(next http.Handler) http.Handler {
         app.Log.Printf("... %v", time.Since(start))
     })
 }
-
-// Composición en routes.go:
-handler = middleware.RequestLogger(handler)
-handler = middleware.Values(handler)
 ```
 
 ### Separación cmd / internal
@@ -246,7 +335,7 @@ handler = middleware.Values(handler)
 
 ### Un paquete por dominio
 
-Cada entidad del negocio (`post`, `user`, `comment`, `category`, `tag`) vive en su propio paquete con dos archivos: `model.go` para la estructura de datos y `{nombre}.go` para la lógica.
+Cada entidad del negocio vive en su propio paquete con `model.go` (estructura de datos) y `repository.go` (contrato de operaciones).
 
 ### API versionada
 
@@ -267,3 +356,9 @@ export MONGO_URI="mongodb://localhost:27017"
 export MONGO_DB="blog"
 go run ./cmd/app
 ```
+
+## Cómo agregar una nueva implementación (ej: PostgreSQL)
+
+1. Crear `internal/storage/postgres/` con archivos que implementen las mismas interfaces.
+2. En `main.go`, cambiar `storage.NewPostRepo(database)` por `postgres.NewPostRepo(db)`.
+3. Los handlers, middleware y modelos **no cambian nada**.

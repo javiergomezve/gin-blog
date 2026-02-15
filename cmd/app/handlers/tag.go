@@ -7,8 +7,12 @@ import (
 	"blog/internal/tag"
 )
 
-func TagList(w http.ResponseWriter, r *http.Request) {
-	tags, err := tag.List(r.Context())
+type TagHandler struct {
+	Repo tag.Repository
+}
+
+func (h *TagHandler) List(w http.ResponseWriter, r *http.Request) {
+	tags, err := h.Repo.List(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -18,14 +22,14 @@ func TagList(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(tags)
 }
 
-func TagCreate(w http.ResponseWriter, r *http.Request) {
+func (h *TagHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var t tag.Tag
 	if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	if err := tag.Create(r.Context(), &t); err != nil {
+	if err := h.Repo.Create(r.Context(), &t); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -37,10 +37,10 @@ func Close() error {
 	return nil
 }
 
-func Collection(name string) *mongo.Collection {
+func Database() *mongo.Database {
 	dbName := os.Getenv("MONGO_DB")
 	if dbName == "" {
 		dbName = "blog"
 	}
-	return Client.Database(dbName).Collection(name)
+	return Client.Database(dbName)
 }

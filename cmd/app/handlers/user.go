@@ -5,10 +5,16 @@ import (
 	"net/http"
 
 	"blog/internal/user"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
-func UserList(w http.ResponseWriter, r *http.Request) {
-	users, err := user.List(r.Context())
+type UserHandler struct {
+	Repo user.Repository
+}
+
+func (h *UserHandler) List(w http.ResponseWriter, r *http.Request) {
+	users, err := h.Repo.List(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -24,19 +30,26 @@ type createUserRequest struct {
 	Password string `json:"password"`
 }
 
-func UserCreate(w http.ResponseWriter, r *http.Request) {
+func (h *UserHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var req createUserRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	u := user.User{
-		Name:  req.Name,
-		Email: req.Email,
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
-	if err := user.Create(r.Context(), &u, req.Password); err != nil {
+	u := user.User{
+		Name:         req.Name,
+		Email:        req.Email,
+		PasswordHash: string(hash),
+	}
+
+	if err := h.Repo.Create(r.Context(), &u); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

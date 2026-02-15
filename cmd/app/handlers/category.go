@@ -7,8 +7,12 @@ import (
 	"blog/internal/category"
 )
 
-func CategoryList(w http.ResponseWriter, r *http.Request) {
-	categories, err := category.List(r.Context())
+type CategoryHandler struct {
+	Repo category.Repository
+}
+
+func (h *CategoryHandler) List(w http.ResponseWriter, r *http.Request) {
+	categories, err := h.Repo.List(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -18,14 +22,14 @@ func CategoryList(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(categories)
 }
 
-func CategoryCreate(w http.ResponseWriter, r *http.Request) {
+func (h *CategoryHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var c category.Category
 	if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	if err := category.Create(r.Context(), &c); err != nil {
+	if err := h.Repo.Create(r.Context(), &c); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -10,16 +10,21 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-func CommentListByPost(w http.ResponseWriter, r *http.Request) {
+type CommentHandler struct {
+	Repo     comment.Repository
+	PostRepo post.Repository
+}
+
+func (h *CommentHandler) ListByPost(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 
-	p, err := post.GetBySlug(r.Context(), slug)
+	p, err := h.PostRepo.GetBySlug(r.Context(), slug)
 	if err != nil {
 		http.Error(w, "post not found", http.StatusNotFound)
 		return
 	}
 
-	comments, err := comment.ListByPost(r.Context(), p.ID)
+	comments, err := h.Repo.ListByPost(r.Context(), p.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -29,10 +34,10 @@ func CommentListByPost(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(comments)
 }
 
-func CommentCreate(w http.ResponseWriter, r *http.Request) {
+func (h *CommentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 
-	p, err := post.GetBySlug(r.Context(), slug)
+	p, err := h.PostRepo.GetBySlug(r.Context(), slug)
 	if err != nil {
 		http.Error(w, "post not found", http.StatusNotFound)
 		return
@@ -51,7 +56,7 @@ func CommentCreate(w http.ResponseWriter, r *http.Request) {
 		c.AuthorID = bson.NewObjectID()
 	}
 
-	if err := comment.Create(r.Context(), &c); err != nil {
+	if err := h.Repo.Create(r.Context(), &c); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
