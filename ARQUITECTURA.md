@@ -2,7 +2,7 @@
 
 ## Resumen
 
-API REST en Go para un blog con soporte de posts, comentarios, categorías, tags y usuarios. Usa la biblioteca estándar `net/http` (Go 1.22+ routing), el driver oficial de MongoDB (`mongo-driver/v2`) y `bcrypt` para hashing de contraseñas. Implementa el **patrón Repository** para desacoplar la lógica de negocio del acceso a datos.
+API REST en Go para un blog con soporte de posts, comentarios, categorías, tags y usuarios. Usa **Gin** como framework HTTP, el driver oficial de MongoDB (`mongo-driver/v2`) y `bcrypt` para hashing de contraseñas. Implementa el **patrón Repository** para desacoplar la lógica de negocio del acceso a datos.
 
 ## Estructura de directorios
 
@@ -29,6 +29,7 @@ blog/
 │   │   │   └── values.go           # Struct Values (TraceID, UserID) y clave de contexto
 │   │   └── db/
 │   │       └── mongo.go            # Conexión a MongoDB (Init, Close, Database)
+│   │
 │   ├── post/                       # Dominio de posts
 │   │   ├── model.go                # Modelo Post (title, slug, content, status, tags...)
 │   │   └── repository.go           # Interface Repository (contrato)
@@ -192,16 +193,17 @@ Post  N──────N  Tag (via campo []string)
 ### `cmd/app/` — Capa de presentación y cableado
 
 - **main.go**: Punto de entrada. Inicializa la DB, crea los repositorios concretos (MongoDB), los inyecta en los handlers y arranca el servidor. Es el **único archivo que conoce la implementación concreta** de los repositorios.
-- **handlers/*.go**: Structs que reciben repositorios como dependencia. Decodifican el request, llaman al repositorio y serializan la respuesta. La lógica de negocio (ej: hashing de passwords) vive aquí, no en el repositorio.
-- **routes/routes.go**: Recibe un struct `Handlers` con todos los handlers ya construidos y registra las rutas.
+- **handlers/*.go**: Structs que reciben repositorios como dependencia. Usan `*gin.Context` para decodificar requests (`c.ShouldBindJSON`, `c.Param`) y serializar respuestas (`c.JSON`). La lógica de negocio (ej: hashing de passwords) vive aquí, no en el repositorio.
+- **routes/routes.go**: Crea un `gin.Engine`, aplica middleware global, define grupos de rutas (públicas y protegidas) y registra los handlers.
 
 ### `internal/middleware/` — Concerns transversales
 
-Cada middleware es una función `func(http.Handler) http.Handler` que envuelve al handler siguiente:
+Cada middleware es una función `gin.HandlerFunc` que usa `c.Next()` para pasar al siguiente handler:
 
-1. **Values**: Genera un TraceID aleatorio y lo inyecta en el contexto del request.
-2. **RequestLogger**: Captura el status code con un `statusRecorder` y registra método, path, IP, status y latencia.
-3. **Auth**: Extrae el token Bearer del header `Authorization` y lo almacena como UserID en el contexto.
+1. **Values**: Genera un TraceID aleatorio y lo guarda en `*gin.Context` con `c.Set()`.
+2. **RequestLogger**: Mide latencia entre antes y después de `c.Next()`, registra método, path, IP, status y duración.
+3. **Auth**: Extrae el token Bearer del header `Authorization` y lo almacena como UserID. Usa `c.AbortWithStatusJSON()` si falla.
+4. **gin.Recovery()**: Middleware built-in de Gin que recupera panics y responde 500.
 
 ### `internal/sys/` — Infraestructura
 
@@ -226,16 +228,22 @@ Cada archivo implementa la interfaz `Repository` de un dominio usando el driver 
 HTTP Request
     │
     ▼
-Values Middleware        →  Genera TraceID, lo inyecta en contexto
+gin.Engine               →  Rutea por método + path
     │
     ▼
-RequestLogger Middleware →  Registra método, path, IP, mide latencia
+Values Middleware         →  Genera TraceID, lo guarda en gin.Context
     │
     ▼
-ServeMux (Go 1.22+)      →  Rutea por método + path al handler correcto
+RequestLogger Middleware  →  Mide latencia, registra request
     │
     ▼
-Handler (handlers/*.go)  →  Decodifica body, llama al repositorio via interfaz
+gin.Recovery()           →  Captura panics
+    │
+    ▼
+[Auth Middleware]         →  Solo en rutas protegidas: valida Bearer token
+    │
+    ▼
+Handler (handlers/*.go)  →  c.ShouldBindJSON / c.Param → llama al repo
     │
     ▼
 Repository (interfaz)    →  Contrato: qué operaciones existen
@@ -244,7 +252,7 @@ Repository (interfaz)    →  Contrato: qué operaciones existen
 MongoRepo (storage/)     →  Implementación: ejecuta query contra MongoDB
     │
     ▼
-JSON Response            →  Serializa resultado y responde al cliente
+c.JSON(status, data)     →  Serializa resultado y responde al cliente
 ```
 
 ## Endpoints
@@ -275,7 +283,7 @@ JSON Response            →  Serializa resultado y responde al cliente
 | Tecnología | Uso |
 |---|---|
 | Go 1.25.7 | Lenguaje principal |
-| `net/http` (stdlib) | Servidor HTTP y routing (Go 1.22+ pattern matching) |
+| `github.com/gin-gonic/gin` | Framework HTTP (routing, middleware, binding, JSON) |
 | `go.mongodb.org/mongo-driver/v2` | Driver oficial de MongoDB |
 | `golang.org/x/crypto/bcrypt` | Hashing seguro de contraseñas |
 | MongoDB | Base de datos documental |
@@ -314,18 +322,34 @@ ctx := context.WithValue(r.Context(), app.KeyValues, &v)
 v.UserID = token
 ```
 
-### Middleware como funciones wrapper (standard library pattern)
+### Gin middleware pattern
 
-Cada middleware recibe un `http.Handler` y retorna un nuevo `http.Handler`:
+Cada middleware retorna un `gin.HandlerFunc` y usa `c.Next()` para continuar la cadena:
 
 ```go
-func RequestLogger(next http.Handler) http.Handler {
-    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func RequestLogger() gin.HandlerFunc {
+    return func(c *gin.Context) {
         start := time.Now()
-        next.ServeHTTP(rec, r)
-        app.Log.Printf("... %v", time.Since(start))
-    })
+        c.Next() // ejecuta el resto de la cadena
+        app.Log.Printf("... %d %v", c.Writer.Status(), time.Since(start))
+    }
 }
+```
+
+### Grupos de rutas (Route Groups)
+
+Gin permite agrupar rutas con middleware compartido, separando rutas públicas de protegidas:
+
+```go
+v1 := r.Group("/v1")
+
+// Rutas públicas
+v1.GET("/posts", h.Post.List)
+
+// Rutas protegidas (Auth middleware solo aplica aquí)
+auth := v1.Group("")
+auth.Use(middleware.Auth())
+auth.POST("/posts", h.Post.Create)
 ```
 
 ### Separación cmd / internal

@@ -1,40 +1,38 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"blog/internal/tag"
+
+	"github.com/gin-gonic/gin"
 )
 
 type TagHandler struct {
 	Repo tag.Repository
 }
 
-func (h *TagHandler) List(w http.ResponseWriter, r *http.Request) {
-	tags, err := h.Repo.List(r.Context())
+func (h *TagHandler) List(c *gin.Context) {
+	tags, err := h.Repo.List(c.Request.Context())
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tags)
+	c.JSON(http.StatusOK, tags)
 }
 
-func (h *TagHandler) Create(w http.ResponseWriter, r *http.Request) {
+func (h *TagHandler) Create(c *gin.Context) {
 	var t tag.Tag
-	if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if err := c.ShouldBindJSON(&t); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := h.Repo.Create(r.Context(), &t); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if err := h.Repo.Create(c.Request.Context(), &t); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(t)
+	c.JSON(http.StatusCreated, t)
 }

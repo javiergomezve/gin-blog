@@ -1,10 +1,10 @@
 package routes
 
 import (
-	"net/http"
-
 	"blog/cmd/app/handlers"
 	"blog/internal/middleware"
+
+	"github.com/gin-gonic/gin"
 )
 
 type Handlers struct {
@@ -15,27 +15,31 @@ type Handlers struct {
 	Tag      *handlers.TagHandler
 }
 
-func NewMux(h Handlers) http.Handler {
-	mux := http.NewServeMux()
+func NewRouter(h Handlers) *gin.Engine {
+	r := gin.New()
+	r.Use(middleware.Values(), middleware.RequestLogger(), gin.Recovery())
 
-	// Rutas públicas (sin auth)
-	mux.HandleFunc("GET /v1/posts", h.Post.List)
-	mux.HandleFunc("GET /v1/posts/{slug}", h.Post.GetBySlug)
-	mux.HandleFunc("GET /v1/posts/{slug}/comments", h.Comment.ListByPost)
-	mux.HandleFunc("GET /v1/categories", h.Category.List)
-	mux.HandleFunc("GET /v1/tags", h.Tag.List)
+	v1 := r.Group("/v1")
+	{
+		// Rutas públicas
+		v1.GET("/posts", h.Post.List)
+		v1.GET("/posts/:slug", h.Post.GetBySlug)
+		v1.GET("/posts/:slug/comments", h.Comment.ListByPost)
+		v1.GET("/categories", h.Category.List)
+		v1.GET("/tags", h.Tag.List)
 
-	// Rutas protegidas (con auth)
-	mux.HandleFunc("POST /v1/posts", h.Post.Create)
-	mux.HandleFunc("POST /v1/posts/{slug}/comments", h.Comment.Create)
-	mux.HandleFunc("POST /v1/categories", h.Category.Create)
-	mux.HandleFunc("POST /v1/tags", h.Tag.Create)
-	mux.HandleFunc("POST /v1/users", h.User.Create)
-	mux.HandleFunc("GET /v1/users", h.User.List)
+		// Rutas protegidas
+		auth := v1.Group("")
+		auth.Use(middleware.Auth())
+		{
+			auth.POST("/posts", h.Post.Create)
+			auth.POST("/posts/:slug/comments", h.Comment.Create)
+			auth.POST("/categories", h.Category.Create)
+			auth.POST("/tags", h.Tag.Create)
+			auth.POST("/users", h.User.Create)
+			auth.GET("/users", h.User.List)
+		}
+	}
 
-	var handler http.Handler = mux
-	handler = middleware.RequestLogger(handler)
-	handler = middleware.Values(handler)
-
-	return handler
+	return r
 }

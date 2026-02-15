@@ -1,16 +1,16 @@
 package middleware
 
 import (
-	"context"
 	"crypto/rand"
 	"fmt"
-	"net/http"
 
 	"blog/internal/sys/app"
+
+	"github.com/gin-gonic/gin"
 )
 
-func Values(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func Values() gin.HandlerFunc {
+	return func(c *gin.Context) {
 		b := make([]byte, 8)
 		rand.Read(b)
 
@@ -18,7 +18,7 @@ func Values(next http.Handler) http.Handler {
 			TraceID: fmt.Sprintf("%x", b),
 		}
 
-		ctx := context.WithValue(r.Context(), app.KeyValues, &v)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+		c.Set(string(app.KeyValues), &v)
+		c.Next()
+	}
 }

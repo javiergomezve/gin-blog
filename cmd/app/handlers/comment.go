@@ -1,12 +1,12 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"blog/internal/comment"
 	"blog/internal/post"
 
+	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -15,53 +15,46 @@ type CommentHandler struct {
 	PostRepo post.Repository
 }
 
-func (h *CommentHandler) ListByPost(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
-
-	p, err := h.PostRepo.GetBySlug(r.Context(), slug)
+func (h *CommentHandler) ListByPost(c *gin.Context) {
+	p, err := h.PostRepo.GetBySlug(c.Request.Context(), c.Param("slug"))
 	if err != nil {
-		http.Error(w, "post not found", http.StatusNotFound)
+		c.JSON(http.StatusNotFound, gin.H{"error": "post not found"})
 		return
 	}
 
-	comments, err := h.Repo.ListByPost(r.Context(), p.ID)
+	comments, err := h.Repo.ListByPost(c.Request.Context(), p.ID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(comments)
+	c.JSON(http.StatusOK, comments)
 }
 
-func (h *CommentHandler) Create(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
-
-	p, err := h.PostRepo.GetBySlug(r.Context(), slug)
+func (h *CommentHandler) Create(c *gin.Context) {
+	p, err := h.PostRepo.GetBySlug(c.Request.Context(), c.Param("slug"))
 	if err != nil {
-		http.Error(w, "post not found", http.StatusNotFound)
+		c.JSON(http.StatusNotFound, gin.H{"error": "post not found"})
 		return
 	}
 
-	var c comment.Comment
-	if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var cm comment.Comment
+	if err := c.ShouldBindJSON(&cm); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.PostID = p.ID
+	cm.PostID = p.ID
 
 	// TODO: obtener AuthorID del contexto de autenticación
-	if c.AuthorID.IsZero() {
-		c.AuthorID = bson.NewObjectID()
+	if cm.AuthorID.IsZero() {
+		cm.AuthorID = bson.NewObjectID()
 	}
 
-	if err := h.Repo.Create(r.Context(), &c); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if err := h.Repo.Create(c.Request.Context(), &cm); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(c)
+	c.JSON(http.StatusCreated, cm)
 }

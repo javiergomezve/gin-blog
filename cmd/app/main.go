@@ -2,7 +2,6 @@ package main
 
 import (
 	"log"
-	"net/http"
 	"os"
 
 	"blog/cmd/app/handlers"
@@ -39,7 +38,7 @@ func main() {
 		Tag:      &handlers.TagHandler{Repo: tagRepo},
 	}
 
-	mux := routes.NewMux(h)
+	router := routes.NewRouter(h)
 
 	host := os.Getenv("HOST")
 	if host == "" {
@@ -47,7 +46,7 @@ func main() {
 	}
 
 	app.Log.Printf("server listening on %s", host)
-	if err := http.ListenAndServe(host, mux); err != nil {
+	if err := router.Run(host); err != nil {
 		log.Fatalf("server error: %v", err)
 	}
 }

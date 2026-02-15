@@ -1,53 +1,48 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"blog/internal/post"
+
+	"github.com/gin-gonic/gin"
 )
 
 type PostHandler struct {
 	Repo post.Repository
 }
 
-func (h *PostHandler) List(w http.ResponseWriter, r *http.Request) {
-	posts, err := h.Repo.List(r.Context())
+func (h *PostHandler) List(c *gin.Context) {
+	posts, err := h.Repo.List(c.Request.Context())
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(posts)
+	c.JSON(http.StatusOK, posts)
 }
 
-func (h *PostHandler) GetBySlug(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
-
-	p, err := h.Repo.GetBySlug(r.Context(), slug)
+func (h *PostHandler) GetBySlug(c *gin.Context) {
+	p, err := h.Repo.GetBySlug(c.Request.Context(), c.Param("slug"))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(p)
+	c.JSON(http.StatusOK, p)
 }
 
-func (h *PostHandler) Create(w http.ResponseWriter, r *http.Request) {
+func (h *PostHandler) Create(c *gin.Context) {
 	var p post.Post
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if err := c.ShouldBindJSON(&p); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := h.Repo.Create(r.Context(), &p); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if err := h.Repo.Create(c.Request.Context(), &p); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(p)
+	c.JSON(http.StatusCreated, p)
 }

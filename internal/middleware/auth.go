@@ -1,47 +1,40 @@
 package middleware
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
 	"blog/internal/sys/app"
+
+	"github.com/gin-gonic/gin"
 )
 
-func Auth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		header := r.Header.Get("Authorization")
+func Auth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		header := c.GetHeader("Authorization")
 		if header == "" {
-			respondError(w, http.StatusUnauthorized, "missing authorization header")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing authorization header"})
 			return
 		}
 
 		parts := strings.SplitN(header, " ", 2)
 		if len(parts) != 2 || parts[0] != "Bearer" {
-			respondError(w, http.StatusUnauthorized, "invalid authorization format")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid authorization format"})
 			return
 		}
 
 		token := parts[1]
-
-		// TODO: validar token real (JWT, session, etc.)
-		// Por ahora se acepta cualquier token no vacío como user ID
 		if token == "" {
-			respondError(w, http.StatusUnauthorized, "empty token")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "empty token"})
 			return
 		}
 
-		v, _ := r.Context().Value(app.KeyValues).(*app.Values)
-		if v != nil {
-			v.UserID = token
+		// TODO: validar token real (JWT, session, etc.)
+		v, _ := c.Get(string(app.KeyValues))
+		if vals, ok := v.(*app.Values); ok {
+			vals.UserID = token
 		}
 
-		next.ServeHTTP(w, r)
-	})
-}
-
-func respondError(w http.ResponseWriter, code int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+		c.Next()
+	}
 }
